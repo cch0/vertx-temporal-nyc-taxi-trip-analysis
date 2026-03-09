@@ -1,0 +1,100 @@
+services:
+  postgresql:
+    image: dhi.io/postgres:18-debian13-dev
+    container_name: postgres
+    hostname: postgres
+    environment:
+      POSTGRES_PASSWORD: temporal
+      POSTGRES_USER: temporal
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgresql-data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  temporal:
+    image: temporalio/auto-setup:1.29.3
+    container_name: temporal
+    hostname: temporal
+    depends_on:
+      - postgresql
+    environment:
+      - DB=postgres12
+      - DB_PORT=5432
+      - POSTGRES_USER=temporal
+      - POSTGRES_PWD=temporal
+      - POSTGRES_SEEDS=postgresql
+    ports:
+      - "7233:7233"
+    volumes:
+      - temporal-data:/etc/temporal
+    restart: unless-stopped
+
+  temporal-ui:
+    image: temporalio/ui:2.45.1
+    container_name: temporal-ui
+    hostname: temporal-ui
+    depends_on:
+      - temporal
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+      - TEMPORAL_CORS_ORIGINS=http://localhost:3000
+    ports:
+      - "8088:8080"
+    restart: unless-stopped
+
+  clickhouse:
+    image: dhi.io/clickhouse-server:26.1-debian13-dev
+    container_name: clickhouse
+    hostname: clickhouse
+    environment:
+      CLICKHOUSE_USER: temporal
+      CLICKHOUSE_PASSWORD: temporal
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    restart: unless-stopped
+
+  clickhouse-init:
+    image: dhi.io/clickhouse-server:26.1-debian13-dev
+    container_name: clickhouse-init
+    hostname: clickhouse-init
+    depends_on:
+      - clickhouse
+    volumes:
+      - ./scripts/sql:/scripts
+    entrypoint: >
+      bash -c "clickhouse-client --host clickhouse --user temporal --password temporal
+      --queries-file /scripts/drop_table.sql &&
+      clickhouse-client --host clickhouse --user temporal --password temporal
+      --queries-file /scripts/create_table.sql"
+    restart: "no"
+
+  taxi-app:
+    image: vertx-taxi-analysis
+    container_name: taxi-app
+    hostname: taxi-app
+    depends_on:
+      - temporal
+    environment:
+      - SERVER_PORT=8080
+      - TEMPORAL_SERVICE_URL=temporal:7233
+      - TEMPORAL_TASK_QUEUE=taxi-task-queue
+      - TEMPORAL_MAX_CONCURRENT_ACTIVITIES=5
+      - TEMPORAL_LIST_FILES_TIMEOUT_SECONDS=30
+      - TEMPORAL_READ_FILE_TIMEOUT_MINUTES=5
+      - CLICKHOUSE_JDBC_URL=jdbc:ch://clickhouse:8123
+      - CLICKHOUSE_URL=http://clickhouse:8123
+      - CLICKHOUSE_USERNAME=temporal
+      - CLICKHOUSE_PASSWORD=temporal
+      - JAVA_TOOL_OPTIONS=-Xmx2g
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+volumes:
+  postgresql-data:
+  temporal-data:
+  clickhouse-data:
